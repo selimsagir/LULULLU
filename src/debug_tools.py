@@ -168,6 +168,16 @@ def collect_debug_rows(
     add("KARA LİSTE", "Ekran noktası", len(engine.detector._blacklist))
     add("KARA LİSTE", "Dünya konumu", len(nav._world_blacklist))
     add("KARA LİSTE", "Kapalı yön", len(nav._blocked_sectors))
+    add("KARA LİSTE", "Engel hattı (dere/uçurum)", len(nav._barriers), warn=len(nav._barriers) > 0)
+    try:
+        hidden = 0
+        for d in dets:
+            _e, wxy_d = nav.project_stone_world(d, captured.width, captured.height)
+            if nav.is_beyond_barrier(wxy_d):
+                hidden += 1
+        add("KARA LİSTE", "Engel hattı arkasında elenen taş", hidden)
+    except Exception:
+        pass
     worst = max((s[2] for s in nav._unreachable_strikes), default=0)
     add("KARA LİSTE", "Ulaşılamayan nokta (en çok tekrar)", f"{len(nav._unreachable_strikes)} ({int(worst)}x)")
     add("KARA LİSTE", "Harita: yürünen / kapalı hücre", f"{nav.walkable_count} / {nav.blocked_count}")

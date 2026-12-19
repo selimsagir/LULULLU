@@ -484,6 +484,7 @@ class MapNavigator:
         self._bearing_blacklist: list[tuple[float, float, float]] = []  # (world_bearing, dist_3d, expire_ts)
         self._unreachable_strikes: list[list[float]] = []  # [wx, wy, strike_count, last_ts]
         self._blocked_sectors: list[tuple[float, float, float, float, float]] = []  # (px, py, bearing, dist, expire_ts)
+        self._barriers: list[tuple[float, float, float, float, float]] = []  # (px, py, nx, ny, expire_ts)
 
         self._dirty: bool = False
         self._last_save_ts: float = time.time()
@@ -588,6 +589,7 @@ class MapNavigator:
         self._bearing_blacklist.clear()
         self._unreachable_strikes.clear()
         self._blocked_sectors.clear()
+        self._barriers.clear()
 
     def reset_tracking(self) -> None:
         self._prev_horizon_strip = None
@@ -833,6 +835,7 @@ class MapNavigator:
         self._world_blacklist = [b for b in self._world_blacklist if b[3] > now]
         self._bearing_blacklist = [b for b in self._bearing_blacklist if b[2] > now]
         self._blocked_sectors = [b for b in self._blocked_sectors if b[4] > now]
+        self._barriers = [b for b in self._barriers if b[4] > now]
 
     def add_world_blacklist(
         self,
@@ -877,6 +880,69 @@ class MapNavigator:
             wb = wrap_angle(self.heading_rad + rel_bearing)
             self._bearing_blacklist.append((wb, float(det_est.dist_3d), exp))
 
+    # A river / cliff is a LINE, not a point: once we are stopped by it, every stone on the far side is equally
+    # unreachable. A barrier is the point where we got stuck plus the direction that is blocked; everything beyond
+    # that line (within BARRIER_HALF_WIDTH to either side) is skipped until it expires.
+    BARRIER_MARGIN = 6.0
+    BARRIER_HALF_WIDTH = 80.0
+    BARRIER_DEPTH = 220.0
+
+    def add_barrier(
+        self,
+        frame_bgr: Optional[np.ndarray],
+        target_world_xy: Optional[tuple[int, int]],
+        duration_sec: float = 300.0,
+    ) -> Optional[float]:
+        """Remember the obstacle line we were just stopped by. Returns the blocked world direction (rad) or None."""
+        if self.player_xy is None:
+            return None
+        px, py = float(self.player_xy[0]), float(self.player_xy[1])
+        tgt_ang: Optional[float] = None
+        if target_world_xy is not None:
+            dx, dy = target_world_xy[0] - px, target_world_xy[1] - py
+            if math.hypot(dx, dy) >= 4.0:
+                tgt_ang = math.atan2(dy, dx)
+        # Prefer the real orientation of the water on the minimap (opposite of the safest inland heading);
+        # fall back to the direction of the stone we could not reach.
+        ang: Optional[float] = None
+        try:
+            if frame_bgr is not None and (self.is_minimap_water_near(frame_bgr) or self.is_minimap_water_ahead(frame_bgr)):
+                inland = self.find_safest_inland_heading(frame_bgr)
+                if inland is not None:
+                    ang = wrap_angle(inland + math.pi)
+        except Exception:
+            ang = None
+        if ang is None or (tgt_ang is not None and abs(wrap_angle(ang - tgt_ang)) > 1.2):
+            ang = tgt_ang
+        if ang is None:
+            return None
+        self._prune_blacklists()
+        # One barrier per spot/direction: refresh instead of stacking duplicates
+        self._barriers = [
+            b for b in self._barriers
+            if not (math.hypot(b[0] - px, b[1] - py) <= 10.0 and abs(wrap_angle(math.atan2(b[3], b[2]) - ang)) <= 0.5)
+        ]
+        self._barriers.append((px, py, math.cos(ang), math.sin(ang), time.time() + max(10.0, duration_sec)))
+        # Roam away from the obstacle instead of along it
+        self._cruise_heading_rad = wrap_angle(ang + math.pi)
+        return ang
+
+    def is_beyond_barrier(self, world_xy: Optional[tuple[float, float]]) -> bool:
+        """True if world_xy lies on the far side of a remembered obstacle line (and we are still on the near side)."""
+        if world_xy is None or not self._barriers:
+            return False
+        wx, wy = float(world_xy[0]), float(world_xy[1])
+        for bx, by, nx, ny, _ in self._barriers:
+            if self.player_xy is not None:
+                p_along = (self.player_xy[0] - bx) * nx + (self.player_xy[1] - by) * ny
+                if p_along > self.BARRIER_MARGIN:
+                    continue  # we crossed it ourselves (bridge / ford) -> no longer a barrier for us
+            along = (wx - bx) * nx + (wy - by) * ny
+            lateral = abs(-(wx - bx) * ny + (wy - by) * nx)
+            if self.BARRIER_MARGIN < along <= self.BARRIER_DEPTH and lateral <= self.BARRIER_HALF_WIDTH:
+                return True
+        return False
+
     def is_stone_blacklisted(
         self,
         world_xy: Optional[tuple[int, int]],
@@ -885,6 +951,8 @@ class MapNavigator:
         self._prune_blacklists()
         if world_xy is not None:
             wx, wy = float(world_xy[0]), float(world_xy[1])
+            if self.is_beyond_barrier((wx, wy)):
+                return True
             for bx, by, rad, _ in self._world_blacklist:
                 if math.hypot(wx - bx, wy - by) <= rad:
                     return True
@@ -1050,6 +1118,11 @@ class MapNavigator:
 
             # NavGrid & Atlas penalties
             score += self._navgrid_direction_score(ang, 22.0)
+            # Never roam toward / across a remembered river line
+            if self.player_xy is not None and self._barriers:
+                bpx, bpy = self.player_xy
+                if self.is_beyond_barrier((bpx + math.cos(ang) * 24.0, bpy + math.sin(ang) * 24.0)):
+                    score -= 30.0
             if self.atlas is not None and self.player_xy is not None:
                 px_w, py_w = self.player_xy
                 probe_24 = (

@@ -351,13 +351,25 @@ class BotEngine:
         )
         self._abandoned_panel_ignore_until = time.time() + 7.0
         self._mark_stale_panel()
+        blocked_ang = self.navigator.add_barrier(captured.bgr, self._target_world_xy)
+        if blocked_ang is not None:
+            logger.info(
+                "Barrier learned at %s facing %.0f deg (%d active)",
+                self.navigator.player_xy, math.degrees(blocked_ang), len(self.navigator._barriers),
+            )
 
         if self.navigator.is_minimap_water_ahead(captured.bgr) or self.navigator.is_minimap_water_near(captured.bgr):
             self._escape_water_zone(captured, escape_sec=max(2.2, cruise_sec))
         else:
             self.input.hold_key("s", 0.22, hwnd)
             turn_rad = math.radians(max(45.0, min(180.0, turn_deg)))
-            if self.navigator.heading_rad is not None:
+            if blocked_ang is not None and self.navigator.heading_rad is not None:
+                # Turn our back to the obstacle line and go scan the area behind us
+                delta = wrap_angle(wrap_angle(blocked_ang + math.pi) - self.navigator.heading_rad)
+                turn_key = "e" if (delta * self.navigator._e_yaw_sign) > 0 else "q"
+                turn_deg = max(20.0, math.degrees(abs(delta)))
+                cruise_sec = max(cruise_sec, 4.0)
+            elif self.navigator.heading_rad is not None:
                 cand_pos = wrap_angle(self.navigator.heading_rad + turn_rad)
                 cand_neg = wrap_angle(self.navigator.heading_rad - turn_rad)
                 sc_pos = self.navigator._minimap_wedge_openness(captured.bgr, cand_pos) + self.navigator._navgrid_direction_score(cand_pos, 18.0)
@@ -368,7 +380,7 @@ class BotEngine:
                 self._roam_dir = "q" if self._roam_dir == "e" else "e"
                 turn_key = self._roam_dir
 
-            turn_dur = max(0.35, min(1.20, (turn_deg / 120.0) * 0.72))
+            turn_dur = max(0.12, min(1.20, (turn_deg / 120.0) * 0.72))
             self.navigator.notify_camera_turn(turn_key)
             self.input.hold_key(turn_key, turn_dur, hwnd)
             self.sub_state = f"{reason} -> {int(round(turn_deg))}° Dönülüp Uzaklaşılıyor"
@@ -1147,6 +1159,8 @@ class BotEngine:
                             self._target_world_xy, self._target_est, duration_sec=90.0, radius_world=16.0, unreachable=True
                         )
                         self._mark_stale_panel()
+                        if self.navigator.add_barrier(captured.bgr, self._target_world_xy) is not None:
+                            logger.info("Barrier learned (water) at %s (%d active)", self.navigator.player_xy, len(self.navigator._barriers))
                         self._escape_water_zone(captured, escape_sec=2.8)
                         self._abandoned_panel_ignore_until = time.time() + 6.0
                         self._farm_state = "SEARCHING"
