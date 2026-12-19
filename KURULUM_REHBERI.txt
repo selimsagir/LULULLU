@@ -1,0 +1,33 @@
+LULULU — BAŞKA BİLGİSAYARA KURULUM REHBERİ
+============================================
+
+Gereksinimler:
+- Windows 10 veya Windows 11 (64-bit)
+- İlk kurulumda internet bağlantısı (gerekli Python kütüphanelerini indirmek için)
+- Bot kontrol Türkçe OCR için Windows Türkçe dil paketi yüklü olmalıdır (isteğe bağlı ama önerilir).
+- Harici Python kurulumu GEREKMEZ (imzalı Python 3.11.9 paketin içinde vardır).
+
+Kurulum Adımları (İlk Sefer):
+1. Git kurulu değilse kurun: https://git-scm.com/download/win (varsayılan ayarlarla).
+2. Programı koymak istediğiniz klasörde sağ tık > "Open Git Bash here" (veya CMD) açıp şunu çalıştırın:
+   git clone https://github.com/selimsagir/LULULLU.git
+3. Oluşan LULULLU klasöründeki "KURULUM_VE_BASLAT.bat" dosyasına çift tıklayın.
+   - NVIDIA ekran kartı varsa CUDA hızlandırması otomatik kurulur.
+   - NVIDIA ekran kartı yoksa hafif CPU sürümü otomatik kurulur.
+   - Masaüstüne "LULULU" kısayolu otomatik oluşturulur.
+4. Kurulum bittiğinde uygulama kendiliğinden açılır.
+
+Sonraki Açılışlar ve Güncelleme:
+- Masaüstündeki "LULULU" kısayoluna çift tıklayın.
+- Her açılışta program son sürümü kendisi indirir (internet yoksa eski sürümle açılır).
+- Kendi ayarlarınız (config.json) güncellemeden etkilenmez.
+
+Kısayollar:
+- NumLock 7 : Başlat / Devam Et (NumLock açık olmalıdır)
+- NumLock 8 : Durdur ve Alarmı Sustur
+- F10       : Sadece İzle (tıklama yapmaz)
+- Fareyi ekranın sol üst köşesine (0, 0) götürmek : Acil Durdurma (Failsafe)
+
+Not:
+- Klasörü kurulumdan sonra başka bir konuma taşırsanız "KURULUM_VE_BASLAT.bat" dosyasını bir kez daha çalıştırmanız yeterlidir.
+- Uygulama bot kontrol / doğrulama pencerelerini ASLA otomatik çözmez veya tıklamaz; yalnızca durdurup sesli alarm verir.

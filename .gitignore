@@ -1,0 +1,13 @@
+# Her bilgisayara ozel / calisirken olusan dosyalar
+.venv/
+.uv-cache/
+.config/
+__pycache__/
+*.pyc
+*.bak
+logs/
+captures/
+maps/
+dataset/
+config.json
+*.lnk
