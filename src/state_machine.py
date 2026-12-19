@@ -17,6 +17,7 @@ import numpy as np
 from .bot_check_guard import BotCheckGuard, classify_target_panel_name, parse_target_panel_hp_pct
 from .config import AppConfig
 from .dataset_trainer import DatasetRecorder
+from .debug_tools import DebugEventLog, DebugRow, collect_debug_rows
 from .detectors import (
     Detection,
     MotionTracker,
@@ -176,6 +177,11 @@ class BotEngine:
         self._mob_approach_anchor: tuple[Optional[tuple[int, int]], float] = (None, 0.0)
         self.preview_needed: bool = True
         self._last_preview_emit_ts: float = 0.0
+        # Live debug window feed (rows are rebuilt only while the window is open)
+        self.debug_enabled: bool = False
+        self.debug_rows: list[DebugRow] = []
+        self.debug_events = DebugEventLog()
+        logger.addHandler(self.debug_events)
 
     def set_target_hwnd(self, hwnd: Optional[int]) -> None:
         with self._lock:
@@ -2145,6 +2151,15 @@ class BotEngine:
             last_ts = now_perf
             if mode == "FARMING":
                 self.stats.active_farm_sec += min(2.0, dt)
+
+            try:
+                self.debug_events.note_state(mode, self._farm_state, self.sub_state)
+                if self.debug_enabled:
+                    self.debug_rows = collect_debug_rows(
+                        self, captured, dets, chosen, target_status, world_scrolling, center_combat_active, fps, infer_ms
+                    )
+            except Exception as dbg_exc:
+                self.debug_rows = [("HATA", "Debug verisi toplanamadı", repr(dbg_exc), True)]
 
             self._emit_snapshot(
                 captured.bgr, dets, chosen, hp_visible, fps, infer_ms, mobs=mobs, best_cluster=best_cluster, vitals=vitals

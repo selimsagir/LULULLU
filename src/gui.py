@@ -12,6 +12,7 @@ import numpy as np
 from PIL import Image, ImageTk
 
 from .config import AppConfig, MODELS_DIR, default_active_models
+from .debug_window import DebugWindow
 from .input_controller import has_modifier_pressed, is_key_pressed
 from .state_machine import BotEngine, EngineSnapshot
 from .window_capture import WindowInfo, choose_best_window_index, list_open_windows
@@ -59,6 +60,7 @@ class AppGUI:
         )
         self._closed = False
         self._alarm_blink = False
+        self._debug_window: Optional[DebugWindow] = None
 
         self.root = tk.Tk()
         self.root.title("Alfa2 Asistan")
@@ -274,6 +276,7 @@ class AppGUI:
         alarm_bar.columnconfigure(0, weight=2)
         alarm_bar.columnconfigure(1, weight=2)
         alarm_bar.columnconfigure(2, weight=1)
+        alarm_bar.columnconfigure(3, weight=1)
 
         self.btn_silence = tk.Button(
             alarm_bar,
@@ -321,7 +324,23 @@ class AppGUI:
             pady=9,
             cursor="hand2",
         )
-        self.btn_alarm_test.grid(row=0, column=2, sticky="ew", padx=(6, 0))
+        self.btn_alarm_test.grid(row=0, column=2, sticky="ew", padx=6)
+
+        self.btn_debug = tk.Button(
+            alarm_bar,
+            text="🐞  Debug",
+            command=self._on_open_debug,
+            bg=BG_BTN_IDLE,
+            fg=TEXT_PRIMARY,
+            activebackground=BG_BTN_HOVER,
+            activeforeground=TEXT_PRIMARY,
+            font=("Segoe UI", 10, "bold"),
+            relief=tk.FLAT,
+            bd=0,
+            pady=9,
+            cursor="hand2",
+        )
+        self.btn_debug.grid(row=0, column=3, sticky="ew", padx=(6, 0))
 
         # ---- RIGHT COLUMN: Window Selector + ONLY 2 Big Mode Buttons ----
         right = tk.Frame(main, bg=BG_DARK, width=330)
@@ -617,6 +636,12 @@ class AppGUI:
     def _on_test_alarm(self) -> None:
         self.engine.guard.play_test_beep()
 
+    def _on_open_debug(self) -> None:
+        if self._debug_window is not None and not self._debug_window.closed:
+            self._debug_window.lift()
+            return
+        self._debug_window = DebugWindow(self.root, self.engine)
+
     def _enqueue_snapshot(self, snap: EngineSnapshot) -> None:
         try:
             self._snap_queue.put_nowait(snap)
@@ -733,6 +758,8 @@ class AppGUI:
         if self._closed:
             return
         self._closed = True
+        if self._debug_window is not None:
+            self._debug_window.close()
         try:
             self.config.save()
         except Exception:
