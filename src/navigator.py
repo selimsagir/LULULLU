@@ -483,6 +483,7 @@ class MapNavigator:
         self._world_blacklist: list[tuple[float, float, float, float]] = []  # (wx, wy, radius, expire_ts)
         self._bearing_blacklist: list[tuple[float, float, float]] = []  # (world_bearing, dist_3d, expire_ts)
         self._unreachable_strikes: list[list[float]] = []  # [wx, wy, strike_count, last_ts]
+        self._blocked_sectors: list[tuple[float, float, float, float, float]] = []  # (px, py, bearing, dist, expire_ts)
 
         self._dirty: bool = False
         self._last_save_ts: float = time.time()
@@ -586,6 +587,7 @@ class MapNavigator:
         self._world_blacklist.clear()
         self._bearing_blacklist.clear()
         self._unreachable_strikes.clear()
+        self._blocked_sectors.clear()
 
     def reset_tracking(self) -> None:
         self._prev_horizon_strip = None
@@ -830,6 +832,7 @@ class MapNavigator:
         now = time.time()
         self._world_blacklist = [b for b in self._world_blacklist if b[3] > now]
         self._bearing_blacklist = [b for b in self._bearing_blacklist if b[2] > now]
+        self._blocked_sectors = [b for b in self._blocked_sectors if b[4] > now]
 
     def add_world_blacklist(
         self,
@@ -856,6 +859,17 @@ class MapNavigator:
                 strike[3] = now_s
                 duration_sec = min(900.0, duration_sec * (3.0 ** (strike[2] - 1.0)))
         exp = time.time() + max(1.0, duration_sec)
+        # The distance estimate of a far stone is rough, so its projected world point shifts every time it is
+        # re-detected and can fall outside the radius above. The DIRECTION is reliable though: remember
+        # "from here, that way is blocked" so the same stone across the river is not picked again.
+        if unreachable and world_xy is not None and self.player_xy is not None:
+            dxs = world_xy[0] - self.player_xy[0]
+            dys = world_xy[1] - self.player_xy[1]
+            dist_s = math.hypot(dxs, dys)
+            if dist_s >= 8.0:
+                self._blocked_sectors.append(
+                    (float(self.player_xy[0]), float(self.player_xy[1]), math.atan2(dys, dxs), dist_s, exp)
+                )
         if world_xy is not None:
             self._world_blacklist.append((float(world_xy[0]), float(world_xy[1]), float(radius_world), exp))
         if self.heading_rad is not None and det_est is not None:
@@ -874,6 +888,17 @@ class MapNavigator:
             for bx, by, rad, _ in self._world_blacklist:
                 if math.hypot(wx - bx, wy - by) <= rad:
                     return True
+            if self.player_xy is not None:
+                px_s, py_s = float(self.player_xy[0]), float(self.player_xy[1])
+                dist_now = math.hypot(wx - px_s, wy - py_s)
+                ang_now = math.atan2(wy - py_s, wx - px_s)
+                for sx, sy, s_ang, s_dist, _ in self._blocked_sectors:
+                    if (
+                        math.hypot(px_s - sx, py_s - sy) <= 14.0
+                        and dist_now >= 0.6 * s_dist
+                        and abs(wrap_angle(ang_now - s_ang)) <= 0.30
+                    ):
+                        return True
         elif self.heading_rad is not None and det_est is not None:
             rel_bearing = math.atan2(det_est.lateral_x, max(1.0, det_est.forward_z))
             wb = wrap_angle(self.heading_rad + rel_bearing)

@@ -138,6 +138,7 @@ class BotEngine:
         self._approach_start_xy: Optional[tuple[int, int]] = None
         self._stale_panel: bool = False
         self._stale_panel_gone_since: float = 0.0
+        self._nohit_anchor: tuple[Optional[tuple[int, int]], float] = (None, 0.0)
         self._stone_first_click_ts: float = 0.0
         self._approach_pos_history: list[tuple[float, int, int]] = []
         self._approach_still_since_ts: float = 0.0
@@ -741,6 +742,7 @@ class BotEngine:
                     verdict_live = classify_target_panel_name(rn)
                 if verdict_live != "NON_METIN":
                     self._farm_state = "APPROACHING_AND_ATTACKING"
+                    self._nohit_anchor = (None, 0.0)
                     self._arrived = True
                     self._stone_first_click_ts = now
                     self._attack_start_ts = now
@@ -845,6 +847,11 @@ class BotEngine:
                 self._approach_progress_anchor = (self.navigator.player_xy, click_ts)
                 self._approach_start_xy = self.navigator.player_xy
                 self._stale_panel = False
+                self._nohit_anchor = (None, 0.0)
+                logger.info(
+                    "Stone clicked: score=%.2f est=%.0fm player=%s target=%s",
+                    chosen.score, est.dist_3d, self.navigator.player_xy, target_world_xy,
+                )
                 if self.navigator.player_xy is not None and target_world_xy is not None:
                     self._approach_best_dist = math.hypot(
                         target_world_xy[0] - self.navigator.player_xy[0],
@@ -1010,6 +1017,41 @@ class BotEngine:
                     self._approach_progress_anchor = (self.navigator.player_xy, now)
                 elif math.hypot(px_prog - anc_xy_p[0], py_prog - anc_xy_p[1]) >= 1.5:
                     self._approach_progress_anchor = (self.navigator.player_xy, now)
+
+            # A1. Motion-independent unreachable rule. Screen-motion signals (scrolling / swinging) are fooled by
+            # animated water, glow effects or our own GUI preview overlapping the game, so this one relies only on
+            # facts: target HP never dropped AND the minimap coordinate has not changed.
+            if target_status.locked and target_status.panel_alive and not target_status.damage_progressed:
+                xy_now = self.navigator.player_xy
+                coords_fresh = (
+                    self.config.use_map_navigation
+                    and xy_now is not None
+                    and (now - self.navigator._last_valid_xy_ts) <= 1.5
+                )
+                give_up = False
+                if coords_fresh:
+                    anc_xy_n, anc_ts_n = self._nohit_anchor
+                    if anc_xy_n is None or math.hypot(xy_now[0] - anc_xy_n[0], xy_now[1] - anc_xy_n[1]) >= 3.0:
+                        self._nohit_anchor = (xy_now, now)
+                    elif (now - anc_ts_n) >= 6.0:
+                        give_up = True
+                elif elapsed >= 15.0:
+                    give_up = True
+                if give_up:
+                    logger.info(
+                        "Unreachable Metin abandoned (0 damage, not moving): elapsed=%.1fs player=%s target=%s",
+                        elapsed, xy_now, self._target_world_xy,
+                    )
+                    self._nohit_anchor = (None, 0.0)
+                    self._abandon_and_turn_away(
+                        captured,
+                        "Hasar Yok + Hareket Yok -> Metin Bırakıldı",
+                        turn_deg=120.0,
+                        cruise_sec=2.6,
+                    )
+                    return
+            else:
+                self._nohit_anchor = (None, 0.0)
 
             # A2. Unreachable Metin rule: ONLY while still approaching (not arrived, not swinging, 0 HP drop)
             stalled_3s = False
@@ -1179,11 +1221,12 @@ class BotEngine:
             if self.config.use_hp_bar_detection and target_status.locked:
                 if target_status.panel_alive:
                     self._hp_lost_ts = 0.0
+                    verb = "Taş Kesiliyor" if target_status.damage_progressed else "Taşa Gidiliyor / Vuruş Bekleniyor"
                     if target_status.hp_pct_ocr is not None:
-                        self.sub_state = f"Taş Kesiliyor (HP %{target_status.hp_pct_ocr:.1f} | {elapsed:.1f}sn)"
+                        self.sub_state = f"{verb} (HP %{target_status.hp_pct_ocr:.1f} | {elapsed:.1f}sn)"
                     else:
                         hp_pct = int(round(target_status.abs_hp_ratio * 100))
-                        self.sub_state = f"Taş Kesiliyor (HP ~%{hp_pct} | {elapsed:.1f}sn)"
+                        self.sub_state = f"{verb} (HP ~%{hp_pct} | {elapsed:.1f}sn)"
 
                     # Strictly NEVER click while swinging (center_combat_active) or moving (world_scrolling)!
                     # Only re-click if genuinely standing idle with zero HP drop:
