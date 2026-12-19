@@ -140,6 +140,9 @@ class BotEngine:
         self._stale_panel: bool = False
         self._stale_panel_gone_since: float = 0.0
         self._nohit_anchor: tuple[Optional[tuple[int, int]], float] = (None, 0.0)
+        self._brake_count: int = 0
+        self._brake_anchor: tuple[Optional[tuple[int, int]], float] = (None, 0.0)
+        self._unstable_count: int = 0
         self._stone_first_click_ts: float = 0.0
         self._approach_pos_history: list[tuple[float, int, int]] = []
         self._approach_still_since_ts: float = 0.0
@@ -771,12 +774,31 @@ class BotEngine:
             self._active_screen_alpha = 0.0
             if chosen is not None:
                 # Item 2 fix: NEVER click while horse/camera is still scrolling after roaming
+                # "Scrolling" is judged from screen motion, which falling stones, spell effects and animated water
+                # also produce. If the minimap coordinate says we are standing still (or we already braked several
+                # times), stop waiting and click, otherwise the bot freezes in front of visible stones.
                 if world_scrolling:
-                    self.sub_state = "Frenleniyor (Nişan Alınıyor)"
-                    self.input.hold_key("s", 0.07, hwnd)
-                    time.sleep(0.18)
-                    self.motion_tracker.reset()
-                    return
+                    xy_b = self.navigator.player_xy
+                    coords_fresh_b = xy_b is not None and (now - self.navigator._last_valid_xy_ts) <= 1.5
+                    standing = False
+                    if coords_fresh_b:
+                        anc_b, anc_ts_b = self._brake_anchor
+                        if anc_b is None or math.hypot(xy_b[0] - anc_b[0], xy_b[1] - anc_b[1]) >= 1.5:
+                            self._brake_anchor = (xy_b, now)
+                        elif (now - anc_ts_b) >= 0.6:
+                            standing = True
+                    self._brake_count += 1
+                    if not standing and self._brake_count <= 8:
+                        self.sub_state = "Frenleniyor (Nişan Alınıyor)"
+                        self.input.hold_key("s", 0.07, hwnd)
+                        time.sleep(0.18)
+                        self.motion_tracker.reset()
+                        return
+                    if self._brake_count == 9 or (standing and self._brake_count == 1):
+                        logger.info("Brake wait skipped (standing=%s, brakes=%d): screen motion is not our movement", standing, self._brake_count)
+                else:
+                    self._brake_count = 0
+                    self._brake_anchor = (None, 0.0)
 
                 # Pre-click fresh stationary frame confirmation (contested check + 0ms re-detect with horizon fallback)
                 time.sleep(0.12)
@@ -822,7 +844,16 @@ class BotEngine:
                             click_cap = cap2
                             dets = dets2
                         elif chosen.score < 0.65:
-                            self.sub_state = "Kararsız / Hareketli Hedef Elendi"
+                            # A flickering low-confidence box (falling / half-hidden stone) can fail this check
+                            # forever while still being "chosen", which stops both clicking and roaming.
+                            self._unstable_count += 1
+                            if self._unstable_count >= 4:
+                                self._unstable_count = 0
+                                self.detector.add_blacklist_spot(*chosen.center, duration_sec=12.0)
+                                logger.info("Unstable target ignored for 12s at %s (score=%.2f)", chosen.center, chosen.score)
+                                self.sub_state = "Kararsız Hedef 12sn Yok Sayılıyor -> Tarama Sürüyor"
+                            else:
+                                self.sub_state = "Kararsız / Hareketli Hedef Elendi"
                             return
 
                 est, target_world_xy = self.navigator.project_stone_world(chosen, click_cap.width, click_cap.height)
@@ -866,6 +897,9 @@ class BotEngine:
                 self._approach_start_xy = self.navigator.player_xy
                 self._stale_panel = False
                 self._nohit_anchor = (None, 0.0)
+                self._brake_count = 0
+                self._brake_anchor = (None, 0.0)
+                self._unstable_count = 0
                 logger.info(
                     "Stone clicked: score=%.2f est=%.0fm player=%s target=%s",
                     chosen.score, est.dist_3d, self.navigator.player_xy, target_world_xy,
@@ -881,6 +915,9 @@ class BotEngine:
                 self._roam_rotations = 0
                 self._farm_state = "APPROACHING_AND_ATTACKING"
             else:
+                self._brake_count = 0
+                self._brake_anchor = (None, 0.0)
+                self._unstable_count = 0
                 self._farm_state = "ROAMING"
             return
 
